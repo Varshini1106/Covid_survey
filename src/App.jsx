@@ -33,12 +33,22 @@ const App = () => {
     symptomOther: '',
     vaccineType: '',
     vaccineOther: '',
+
+    // NEW - Vaccine side effects
+    vaccineSideEffects: '',
+    vaccineEffects: [],
+    vaccineEffectOther: '',
+
+    // NEW - Infection after vaccination
     infectedAfterVax: '',
     doseAfterInfection: '',
+
+    // NEW - Survey source
+    surveySource: '',
     longCovid: '',
     longCovidEffects: [],
     longCovidOther: '',
-    recoveryStatus: '',
+    recoveryStatus: '0',
     familyDeath: '',
     deathAgeGroup: '',
     deathPreExisting: '',
@@ -51,12 +61,54 @@ const App = () => {
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // ===== OTP STATES =====
+  const [otpSent, setOtpSent] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [otpLoading, setOtpLoading] = useState(false);
+
+
   const handleChange = (field, value) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
+  setFormData(prev => {
+    const updated = { ...prev, [field]: value };
+
+    // If user is not vaccinated, clear vaccine-related follow-up answers
+    if (field === 'vaccineType' && value === 'Not Vaccinated') {
+      updated.vaccineSideEffects = '';
+      updated.vaccineEffects = [];
+      updated.vaccineEffectOther = '';
+      updated.infectedAfterVax = '';
+      updated.doseAfterInfection = '';
     }
-  };
+
+    // If user says they have not had COVID-19,
+    // clear questions related to infection after vaccination
+    if (field === 'infected' && value === 'No') {
+      updated.severity = '';
+      updated.symptoms = [];
+      updated.symptomOther = '';
+      updated.infectedAfterVax = '';
+      updated.doseAfterInfection = '';
+    }
+
+    // If user changes from Yes to No for vaccine side effects
+    if (field === 'vaccineSideEffects' && value === 'No') {
+      updated.vaccineEffects = [];
+      updated.vaccineEffectOther = '';
+    }
+
+    // If user changes from Yes to No for infection after vaccination
+    if (field === 'infectedAfterVax' && value === 'No') {
+      updated.doseAfterInfection = '';
+    }
+
+    return updated;
+  });
+
+  if (errors[field]) {
+    setErrors(prev => ({ ...prev, [field]: '' }));
+  }
+};
 
   const handleCheckboxGroup = (field, value, checked) => {
     setFormData(prev => {
@@ -69,6 +121,79 @@ const App = () => {
       }
       return { ...prev, [field]: current };
     });
+  };
+
+  // ===== SEND OTP =====
+  const sendOtp = async () => {
+    if (!formData.email.trim()) {
+      setErrors(prev => ({
+        ...prev,
+        email: 'Please enter your email address first'
+      }));
+      return;
+    }
+
+    setOtpLoading(true);
+
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: formData.email.trim(),
+        options: {
+          shouldCreateUser: true
+        }
+      });
+
+     if (error) {
+  console.error('FULL OTP ERROR:', error);
+  alert(
+    `❌ OTP Error\n\n` +
+    `Message: ${error.message || 'No message'}\n` +
+    `Status: ${error.status || 'No status'}\n` +
+    `Code: ${error.code || 'No code'}`
+  );
+  return;
+}
+
+      setOtpSent(true);
+      alert('✅ OTP has been sent to your email. Please check your inbox.');
+    } catch (error) {
+      console.error('OTP error:', error);
+      alert('❌ Something went wrong while sending the OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  // ===== VERIFY OTP =====
+  const verifyOtp = async () => {
+    if (!otp.trim()) {
+      alert('Please enter the OTP sent to your email.');
+      return;
+    }
+
+    setOtpLoading(true);
+
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        email: formData.email.trim(),
+        token: otp.trim(),
+        type: 'email'
+      });
+
+      if (error) {
+        console.error('OTP verification error:', error);
+        alert('❌ Invalid or expired OTP. Please try again.');
+        return;
+      }
+
+      setEmailVerified(true);
+      alert('✅ Email verified successfully!');
+    } catch (error) {
+      console.error('OTP verification error:', error);
+      alert('❌ Something went wrong while verifying the OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
   };
 
   const validateForm = () => {
@@ -125,14 +250,43 @@ const App = () => {
       newErrors.vaccineOther = 'Please specify your vaccine type';
     }
 
-    // Infected after vaccination (Required)
+   // Vaccine-related questions are required only if the participant was vaccinated
+if (formData.vaccineType !== 'Not Vaccinated') {
+
+  // Vaccine side effects (Required)
+  if (!formData.vaccineSideEffects) {
+    newErrors.vaccineSideEffects =
+      'Please indicate whether you experienced any health issues after vaccination';
+  }
+
+  // At least one side effect if Yes
+  if (
+    formData.vaccineSideEffects === 'Yes' &&
+    formData.vaccineEffects.length === 0 &&
+    !formData.vaccineEffectOther.trim()
+  ) {
+    newErrors.vaccineSideEffects =
+      'Please select at least one health issue or specify Other';
+  }
+
+  // Infection after vaccination is relevant only if the participant
+  // has had COVID-19
+  if (formData.infected === 'Yes') {
+
     if (!formData.infectedAfterVax) {
-      newErrors.infectedAfterVax = 'Please indicate if you got infected after vaccination';
+      newErrors.infectedAfterVax =
+        'Please indicate if you got infected after vaccination';
     }
 
-    if (formData.infectedAfterVax === 'Yes' && !formData.doseAfterInfection) {
-      newErrors.doseAfterInfection = 'Please select after which dose you got infected';
+    if (
+      formData.infectedAfterVax === 'Yes' &&
+      !formData.doseAfterInfection
+    ) {
+      newErrors.doseAfterInfection =
+        'Please select after which dose you got infected';
     }
+  }
+}
 
     // Long COVID (Required)
     if (!formData.longCovid) {
@@ -146,6 +300,12 @@ const App = () => {
     // Recovery Status (Required)
     if (!formData.recoveryStatus) {
       newErrors.recoveryStatus = 'Please select your recovery status';
+    }
+
+    // Survey Source (Required)
+    if (!formData.surveySource) {
+      newErrors.surveySource =
+        'Please select how you came to know about this survey';
     }
 
     // Family death (Required)
@@ -224,14 +384,26 @@ const App = () => {
       severity: formData.severity || null,
       symptoms: formData.symptoms || [],
       symptom_other: formData.symptomOther || '',
-      vaccine_type: formData.vaccineType === 'Other' ? formData.vaccineOther : formData.vaccineType,
+      vaccine_type:
+      formData.vaccineType === 'Other'
+        ? formData.vaccineOther
+        : formData.vaccineType,
+
       vaccine_other: formData.vaccineOther || '',
+
+      // NEW
+      vaccine_side_effects: formData.vaccineSideEffects,
+      vaccine_effects: formData.vaccineEffects || [],
+      vaccine_effect_other: formData.vaccineEffectOther || '',
+
+      // Existing
       infected_after_vax: formData.infectedAfterVax,
       dose_after_infection: formData.doseAfterInfection || null,
       long_covid: formData.longCovid,
       long_covid_effects: formData.longCovidEffects || [],
       long_covid_other: formData.longCovidOther || '',
       recovery_status: formData.recoveryStatus,
+      survey_source: formData.surveySource,
       family_death: formData.familyDeath,
       death_age_group: formData.deathAgeGroup || null,
       death_pre_existing: formData.deathPreExisting || null,
@@ -284,12 +456,19 @@ const App = () => {
         symptomOther: '',
         vaccineType: '',
         vaccineOther: '',
+        // NEW
+        vaccineSideEffects: '',
+        vaccineEffects: [],
+        vaccineEffectOther: '',
+        // Existing
         infectedAfterVax: '',
         doseAfterInfection: '',
+        // NEW
+        surveySource: '',
         longCovid: '',
         longCovidEffects: [],
         longCovidOther: '',
-        recoveryStatus: '',
+        recoveryStatus: '0',
         familyDeath: '',
         deathAgeGroup: '',
         deathPreExisting: '',
@@ -365,17 +544,69 @@ const App = () => {
           </div>
 
           <div className="form-group">
-            <label>Email Address <span className="required">*</span></label>
+            <label>
+              Email Address <span className="required">*</span>
+            </label>
+
             <input
               type="email"
               name="email"
               placeholder="Enter your email address"
               value={formData.email}
-              onChange={(e) => handleChange('email', e.target.value)}
+              onChange={(e) => {
+                handleChange('email', e.target.value);
+                setEmailVerified(false);
+                setOtpSent(false);
+              }}
               className="form-input"
             />
-            <small className="help-text">Required for survey identification and result delivery</small>
-            {errors.email && <div className="error-message">{errors.email}</div>}
+
+            <small className="help-text">
+              Required for survey identification and result delivery
+            </small>
+
+            {!emailVerified && (
+              <button
+                type="button"
+                className="btn-otp"
+                onClick={sendOtp}
+                disabled={otpLoading}
+              >
+                {otpLoading ? '⏳ Sending OTP...' : '📧 Send OTP'}
+              </button>
+            )}
+
+            {otpSent && !emailVerified && (
+              <div className="otp-section">
+                <input
+                  type="text"
+                  placeholder="Enter the 8-digit OTP"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                  maxLength="8"
+                  className="form-input"
+                />
+
+                <button
+                  type="button"
+                  className="btn-otp"
+                  onClick={verifyOtp}
+                  disabled={otpLoading}
+                >
+                  {otpLoading ? '⏳ Verifying...' : '🔐 Verify OTP'}
+                </button>
+              </div>
+            )}
+
+            {emailVerified && (
+              <div className="success-message">
+                ✅ Email verified successfully
+              </div>
+            )}
+
+            {errors.email && (
+              <div className="error-message">{errors.email}</div>
+            )}
           </div>
 
           <div className="form-group">
@@ -446,7 +677,9 @@ const App = () => {
           </div>
 
           <div className="form-group">
-            <label>4. Do you have any pre-existing health conditions? <span className="required">*</span></label>
+            <label>4. Did you have any pre-existing health conditions <strong>before contracting COVID-19</strong>?
+            <span className="required">*</span>
+            </label>
             <div className="radio-group">
               {['No', 'Yes'].map(opt => (
                 <label key={opt}>
@@ -460,7 +693,7 @@ const App = () => {
 
           {formData.preExisting === 'Yes' && (
             <div className="form-group nested-group">
-              <label>5. Select applicable conditions</label>
+              <label>5. Select the applicable pre-existing health condition(s)</label>
               <div className="checkbox-group">
                 {['Diabetes', 'Hypertension', 'Asthma / Respiratory Issues', 'Heart Disease'].map(cond => (
                   <label key={cond}>
@@ -541,33 +774,156 @@ const App = () => {
             )}
           </div>
 
-          <div className="form-group">
-            <label>10. Did you get infected after vaccination? <span className="required">*</span></label>
-            <div className="radio-group">
-              {['Yes', 'No'].map(opt => (
-                <label key={opt}>
-                  <input type="radio" name="infectedAfterVax" value={opt} checked={formData.infectedAfterVax === opt} onChange={(e) => handleChange('infectedAfterVax', e.target.value)} />
-                  {opt}
-                </label>
-              ))}
-            </div>
-            {errors.infectedAfterVax && <div className="error-message">{errors.infectedAfterVax}</div>}
-          </div>
+          {/* Questions 10-13 - Only for vaccinated participants */}
+{formData.vaccineType !== 'Not Vaccinated' && formData.vaccineType !== '' && (
+  <>
+    {/* Question 10 */}
+    <div className="form-group">
+      <label>
+        10. Did you experience any health issues after receiving the COVID-19 vaccine?
+        <span className="required">*</span>
+      </label>
 
-          {formData.infectedAfterVax === 'Yes' && (
-            <div className="form-group nested-group">
-              <label>11. If yes, after which dose? <span className="required">*</span></label>
-              <div className="radio-group">
-                {['After 1st Dose', 'After 2nd Dose', 'After Booster Dose'].map(dose => (
-                  <label key={dose}>
-                    <input type="radio" name="doseAfterInfection" value={dose} checked={formData.doseAfterInfection === dose} onChange={(e) => handleChange('doseAfterInfection', e.target.value)} />
-                    {dose}
-                  </label>
-                ))}
-              </div>
-              {errors.doseAfterInfection && <div className="error-message">{errors.doseAfterInfection}</div>}
-            </div>
-          )}
+      <div className="radio-group">
+        {['Yes', 'No'].map(opt => (
+          <label key={opt}>
+            <input
+              type="radio"
+              name="vaccineSideEffects"
+              value={opt}
+              checked={formData.vaccineSideEffects === opt}
+              onChange={(e) =>
+                handleChange('vaccineSideEffects', e.target.value)
+              }
+            />
+            {opt}
+          </label>
+        ))}
+      </div>
+
+      {errors.vaccineSideEffects && (
+        <div className="error-message">
+          {errors.vaccineSideEffects}
+        </div>
+      )}
+    </div>
+
+    {/* Question 11 */}
+    {formData.vaccineSideEffects === 'Yes' && (
+      <div className="form-group nested-group">
+        <label>
+          11. Which health issues did you experience?
+          <span className="required">*</span>
+        </label>
+
+        <div className="checkbox-group">
+          {[
+            'Fever',
+            'Fatigue',
+            'Headache',
+            'Body Pain',
+            'Pain at Injection Site',
+            'Allergic Reaction'
+          ].map(effect => (
+            <label key={effect}>
+              <input
+                type="checkbox"
+                value={effect}
+                checked={formData.vaccineEffects.includes(effect)}
+                onChange={(e) =>
+                  handleCheckboxGroup(
+                    'vaccineEffects',
+                    effect,
+                    e.target.checked
+                  )
+                }
+              />
+              {effect}
+            </label>
+          ))}
+
+          <input
+            type="text"
+            placeholder="Other: ________"
+            value={formData.vaccineEffectOther}
+            onChange={(e) =>
+              handleChange('vaccineEffectOther', e.target.value)
+            }
+            className="inline-input"
+          />
+        </div>
+      </div>
+    )}
+
+    {/* Question 12 */}
+    <div className="form-group">
+      <label>
+        12. Were you infected with COVID-19 after vaccination?
+        <span className="required">*</span>
+      </label>
+
+      <div className="radio-group">
+        {['Yes', 'No'].map(opt => (
+          <label key={opt}>
+            <input
+              type="radio"
+              name="infectedAfterVax"
+              value={opt}
+              checked={formData.infectedAfterVax === opt}
+              onChange={(e) =>
+                handleChange('infectedAfterVax', e.target.value)
+              }
+            />
+            {opt}
+          </label>
+        ))}
+      </div>
+
+      {errors.infectedAfterVax && (
+        <div className="error-message">
+          {errors.infectedAfterVax}
+        </div>
+      )}
+    </div>
+
+    {/* Question 13 */}
+    {formData.infectedAfterVax === 'Yes' && (
+      <div className="form-group nested-group">
+        <label>
+          13. If yes, after which dose?
+          <span className="required">*</span>
+        </label>
+
+        <div className="radio-group">
+          {[
+            'After 1st Dose',
+            'After 2nd Dose',
+            'After Booster Dose'
+          ].map(dose => (
+            <label key={dose}>
+              <input
+                type="radio"
+                name="doseAfterInfection"
+                value={dose}
+                checked={formData.doseAfterInfection === dose}
+                onChange={(e) =>
+                  handleChange('doseAfterInfection', e.target.value)
+                }
+              />
+              {dose}
+            </label>
+          ))}
+        </div>
+
+        {errors.doseAfterInfection && (
+          <div className="error-message">
+            {errors.doseAfterInfection}
+          </div>
+        )}
+      </div>
+    )}
+  </>
+)}
         </div>
 
         {/* SECTION 3 - Recovery, Post-COVID & Family Impact */}
@@ -575,7 +931,7 @@ const App = () => {
           <h2>🔷 SECTION 3 — Recovery, Post-COVID & Family Impact</h2>
 
           <div className="form-group">
-            <label>12. Did you experience long-term/post-COVID symptoms? <span className="required">*</span></label>
+            <label>14. Did you experience long-term/post-COVID symptoms? <span className="required">*</span></label>
             <div className="radio-group">
               {['Yes', 'No'].map(opt => (
                 <label key={opt}>
@@ -589,7 +945,7 @@ const App = () => {
 
           {formData.longCovid === 'Yes' && (
             <div className="form-group nested-group">
-              <label>13. Select applicable effects <span className="required">*</span></label>
+              <label>15. Select applicable effects <span className="required">*</span></label>
               <div className="checkbox-group">
                 {['Fatigue', 'Breathlessness', 'Memory Issues (Brain Fog)', 'Joint Pain', 'Hair Loss', 'Sleep Disturbances'].map(effect => (
                   <label key={effect}>
@@ -604,20 +960,32 @@ const App = () => {
           )}
 
           <div className="form-group">
-            <label>14. What is your recovery status? <span className="required">*</span></label>
-            <div className="radio-group">
-              {['Fully Recovered', 'Partially Recovered', 'Not Fully Recovered'].map(status => (
-                <label key={status}>
-                  <input type="radio" name="recoveryStatus" value={status} checked={formData.recoveryStatus === status} onChange={(e) => handleChange('recoveryStatus', e.target.value)} />
-                  {status}
-                </label>
-              ))}
-            </div>
-            {errors.recoveryStatus && <div className="error-message">{errors.recoveryStatus}</div>}
+          <label>
+            16. Rate your recovery after COVID-19
+            <span className="required">*</span>
+          </label>
+
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value={formData.recoveryStatus}
+            onChange={(e) => handleChange('recoveryStatus', e.target.value)}
+            className="slider"
+          />
+
+          <div className="slider-value">
+            <strong>{formData.recoveryStatus || 0}% Recovered</strong>
+          </div>
+
+          {errors.recoveryStatus && (
+            <div className="error-message">{errors.recoveryStatus}</div>
+          )}
           </div>
 
           <div className="form-group">
-            <label>15. Did any COVID-related death occur in your family? <span className="required">*</span></label>
+            <label>17. Did any COVID-related death occur in your family? <span className="required">*</span></label>
             <div className="radio-group">
               {['Yes', 'No'].map(opt => (
                 <label key={opt}>
@@ -632,7 +1000,7 @@ const App = () => {
           {formData.familyDeath === 'Yes' && (
             <div className="nested-group">
               <div className="form-group">
-                <label>16. Age group of the person <span className="required">*</span></label>
+                <label>18. Age group of the person <span className="required">*</span></label>
                 <div className="radio-group">
                   {['Below 30', '30–50', '50–70', 'Above 70'].map(age => (
                     <label key={age}>
@@ -645,7 +1013,7 @@ const App = () => {
               </div>
 
               <div className="form-group">
-                <label>17. Did the person have pre-existing health conditions? <span className="required">*</span></label>
+                <label>19. Did the person have pre-existing health conditions? <span className="required">*</span></label>
                 <div className="radio-group">
                   {['Yes', 'No'].map(opt => (
                     <label key={opt}>
@@ -659,7 +1027,7 @@ const App = () => {
 
               {formData.deathPreExisting === 'Yes' && (
                 <div className="form-group nested-group">
-                  <label>18. Select applicable conditions <span className="required">*</span></label>
+                  <label>20. Select applicable conditions <span className="required">*</span></label>
                   <div className="checkbox-group">
                     {['Diabetes', 'Hypertension', 'Asthma / Respiratory Issues', 'Heart Disease'].map(cond => (
                       <label key={cond}>
@@ -674,7 +1042,7 @@ const App = () => {
               )}
 
               <div className="form-group">
-                <label>19. Was the person vaccinated? <span className="required">*</span></label>
+                <label>21. Was the person vaccinated? <span className="required">*</span></label>
                 <div className="radio-group">
                   {['Yes', 'No'].map(opt => (
                     <label key={opt}>
@@ -688,6 +1056,30 @@ const App = () => {
             </div>
           )}
         </div>
+
+        <div className="form-group">
+        <label>
+          22. How did you come to know about this survey?
+          <span className="required">*</span>
+        </label>
+
+        <select
+          value={formData.surveySource}
+          onChange={(e) => handleChange('surveySource', e.target.value)}
+          className="form-input"
+        >
+          <option value="">Select an option</option>
+          <option value="College Faculty">College Faculty</option>
+          <option value="Friends/Classmates">Friends/Classmates</option>
+          <option value="Family/Relatives">Family/Relatives</option>
+          <option value="College Website">College Website</option>
+          <option value="Other">Other</option>
+        </select>
+
+        {errors.surveySource && (
+          <div className="error-message">{errors.surveySource}</div>
+        )}
+      </div>
 
         <div className="form-actions">
           <button type="submit" className="btn-submit" disabled={isSubmitting}>
