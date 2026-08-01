@@ -1,22 +1,24 @@
 import { Resend } from 'resend';
+import { createClient } from '@supabase/supabase-js';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
+const supabase = createClient(
+  process.env.SUPABASE_URL,
+  process.env.SUPABASE_SERVICE_ROLE_KEY
+);
+
 export const handler = async (event) => {
-  // Allow only POST requests
   if (event.httpMethod !== 'POST') {
     return {
       statusCode: 405,
-      body: JSON.stringify({
-        error: 'Method not allowed'
-      })
+      body: JSON.stringify({ error: 'Method not allowed' })
     };
   }
 
   try {
     const { email } = JSON.parse(event.body || '{}');
 
-    // Check email
     if (!email || !email.trim()) {
       return {
         statusCode: 400,
@@ -26,13 +28,47 @@ export const handler = async (event) => {
       };
     }
 
-    // Generate a secure 6-digit OTP
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
+    // OTP valid for 5 minutes
+    const expiresAt = new Date(
+      Date.now() + 5 * 60 * 1000
+    ).toISOString();
+
+    // Remove any previous OTP for this email
+    await supabase
+      .from('email_otp_verifications')
+      .delete()
+      .eq('email', cleanEmail);
+
+    // Store new OTP
+    const { error: dbError } = await supabase
+      .from('email_otp_verifications')
+      .insert({
+        email: cleanEmail,
+        otp: otp,
+        expires_at: expiresAt,
+        verified: false
+      });
+
+    if (dbError) {
+      console.error('Supabase database error:', dbError);
+
+      return {
+        statusCode: 500,
+        body: JSON.stringify({
+          error: 'Failed to store OTP'
+        })
+      };
+    }
+
     // Send OTP email
-    const { data, error } = await resend.emails.send({
+    const { data, error: emailError } = await resend.emails.send({
       from: 'COVID-19 Impact Survey <onboarding@resend.dev>',
-      to: [email.trim()],
+      to: [cleanEmail],
       subject: 'Your COVID-19 Survey Verification Code',
       html: `
         <div style="font-family: Arial, sans-serif;">
@@ -49,8 +85,8 @@ export const handler = async (event) => {
       `
     });
 
-    if (error) {
-      console.error('Resend error:', error);
+    if (emailError) {
+      console.error('Resend error:', emailError);
 
       return {
         statusCode: 500,
@@ -60,7 +96,7 @@ export const handler = async (event) => {
       };
     }
 
-    console.log('OTP email sent:', data);
+    console.log('OTP sent successfully to:', cleanEmail);
 
     return {
       statusCode: 200,
