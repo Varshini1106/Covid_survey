@@ -133,31 +133,43 @@ const App = () => {
       return;
     }
 
+    if (!/\S+@\S+\.\S+/.test(formData.email.trim())) {
+      setErrors(prev => ({
+        ...prev,
+        email: 'Please enter a valid email address'
+      }));
+      return;
+    }
+
     setOtpLoading(true);
 
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: formData.email.trim(),
-        options: {
-          shouldCreateUser: true
+      const response = await fetch(
+        '/.netlify/functions/send-otp',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            email: formData.email.trim()
+          })
         }
-      });
+      );
 
-     if (error) {
-  console.error('FULL OTP ERROR:', error);
-  alert(
-    `❌ OTP Error\n\n` +
-    `Message: ${error.message || 'No message'}\n` +
-    `Status: ${error.status || 'No status'}\n` +
-    `Code: ${error.code || 'No code'}`
-  );
-  return;
-}
+      const data = await response.json();
+
+      if (!response.ok) {
+        console.error('OTP sending error:', data);
+        alert(`❌ ${data.error || 'Failed to send OTP'}`);
+        return;
+      }
 
       setOtpSent(true);
+      setOtp('');
       alert('✅ OTP has been sent to your email. Please check your inbox.');
     } catch (error) {
-      console.error('OTP error:', error);
+      console.error('OTP sending error:', error);
       alert('❌ Something went wrong while sending the OTP.');
     } finally {
       setOtpLoading(false);
@@ -171,18 +183,33 @@ const App = () => {
       return;
     }
 
+    if (!/^\d{6}$/.test(otp.trim())) {
+      alert('Please enter the 6-digit OTP.');
+      return;
+    }
+
     setOtpLoading(true);
 
     try {
-      const { error } = await supabase.auth.verifyOtp({
-        email: formData.email.trim(),
-        token: otp.trim(),
-        type: 'email'
-      });
+      const response = await fetch(
+        '/.netlify/functions/verify-otp',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            email: formData.email.trim(),
+            otp: otp.trim()
+          })
+        }
+      );
 
-      if (error) {
-        console.error('OTP verification error:', error);
-        alert('❌ Invalid or expired OTP. Please try again.');
+      const data = await response.json();
+
+      if (!response.ok) {
+        console.error('OTP verification error:', data);
+        alert(`❌ ${data.error || 'Invalid or expired OTP'}`);
         return;
       }
 
@@ -204,11 +231,13 @@ const App = () => {
       newErrors.fullName = 'Please enter your full name';
     }
 
-    // Email validation (REQUIRED - Changed from optional)
+    // Email validation + OTP verification
     if (!formData.email.trim()) {
       newErrors.email = 'Email address is required';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
+    } else if (!/\S+@\S+\.\S+/.test(formData.email.trim())) {
       newErrors.email = 'Please enter a valid email address';
+    } else if (!emailVerified) {
+      newErrors.email = 'Please verify your email address using the OTP';
     }
 
     // Consent (Required)
@@ -515,7 +544,7 @@ if (formData.vaccineType !== 'Not Vaccinated') {
       {/* SURVEY HEADER */}
       <div className="survey-header">
         <h1 style={{ color: '#f8fbfc' }}>🦠 COVID-19 Impact Survey</h1>
-        <p>Machine Learning Research Project | Anonymous & Confidential</p>
+        <p>Machine Learning Research Project | Confidential & Secure</p>
         <div className="badge">📊 Data for Risk Prediction & Impact Analysis</div>
         <div className="required-note">⚠️ Fields marked with <span className="required">*</span> are required</div>
       </div>
@@ -580,10 +609,11 @@ if (formData.vaccineType !== 'Not Vaccinated') {
               <div className="otp-section">
                 <input
                   type="text"
-                  placeholder="Enter the 8-digit OTP"
+                  inputMode="numeric"
+                  placeholder="Enter the 6-digit OTP"
                   value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  maxLength="8"
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  maxLength="6"
                   className="form-input"
                 />
 
@@ -1055,9 +1085,7 @@ if (formData.vaccineType !== 'Not Vaccinated') {
               </div>
             </div>
           )}
-        </div>
-
-        <div className="form-group">
+          <div className="form-group">
         <label>
           22. How did you come to know about this survey?
           <span className="required">*</span>
@@ -1075,6 +1103,9 @@ if (formData.vaccineType !== 'Not Vaccinated') {
           <option value="College Website">College Website</option>
           <option value="Other">Other</option>
         </select>
+        </div>
+
+        
 
         {errors.surveySource && (
           <div className="error-message">{errors.surveySource}</div>
