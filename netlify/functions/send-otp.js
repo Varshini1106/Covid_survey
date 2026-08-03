@@ -1,7 +1,13 @@
-import { Resend } from 'resend';
+import nodemailer from 'nodemailer';
 import { createClient } from '@supabase/supabase-js';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const transporter = nodemailer.createTransport({
+  service: 'gmail',
+  auth: {
+    user: process.env.GMAIL_USER,
+    pass: process.env.GMAIL_APP_PASSWORD
+  }
+});
 
 const supabase = createClient(
   process.env.SUPABASE_URL,
@@ -65,28 +71,31 @@ export const handler = async (event) => {
       };
     }
 
-    // Send OTP email
-    const { data, error: emailError } = await resend.emails.send({
-      from: 'COVID-19 Impact Survey <onboarding@resend.dev>',
-      to: [cleanEmail],
-      subject: 'Your COVID-19 Survey Verification Code',
-      html: `
-        <div style="font-family: Arial, sans-serif;">
-          <h2>COVID-19 Impact Survey</h2>
+    // Send OTP email using Gmail SMTP
+    try {
+      await transporter.sendMail({
+        from: `"COVID-19 Impact Survey" <${process.env.GMAIL_USER}>`,
+        to: cleanEmail,
+        subject: 'Your COVID-19 Survey Verification Code',
+        html: `
+          <div style="font-family: Arial, sans-serif;">
+            <h2>COVID-19 Impact Survey</h2>
 
-          <p>Your email verification code is:</p>
+            <p>Your email verification code is:</p>
 
-          <h1 style="letter-spacing: 5px;">${otp}</h1>
+            <h1 style="letter-spacing: 5px;">${otp}</h1>
 
-          <p>This code is valid for 5 minutes.</p>
+            <p>This code is valid for 5 minutes.</p>
 
-          <p>If you did not request this code, you can ignore this email.</p>
-        </div>
-      `
-    });
+            <p>If you did not request this code, you can ignore this email.</p>
+          </div>
+        `
+      });
 
-    if (emailError) {
-      console.error('Resend error:', emailError);
+      console.log('OTP email sent successfully to:', cleanEmail);
+
+    } catch (emailError) {
+      console.error('Gmail SMTP error:', emailError);
 
       return {
         statusCode: 500,
